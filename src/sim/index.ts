@@ -22,3 +22,4 @@ export {
 } from './engine'
 export type { ActionResult } from './engine'
 export * from './assistant'
+export * from './context'

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bot, Send, Sparkles, X } from 'lucide-react'
+import { Bot, Cpu, Send, Settings2, Sparkles, X, Zap } from 'lucide-react'
 import { useStore } from '@/store/useStore'
-import { SUGGESTIONS, answer, type AssistantAction } from '@/sim'
+import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
+import {
+  BROWSER_MODEL,
+  HF_MODEL,
+  streamChat,
+  webGpuAvailable,
+  type ChatMessage,
+  type Provider,
+} from '@/lib/llm'
 import { Button } from '@/components/ui/primitives'
 
 interface Msg {
@@ -38,6 +46,12 @@ export function ChatDock() {
       text: "Hi, I'm the BedFlow assistant. I answer from the live simulation. What would you like to know?",
     },
   ])
+  const [provider, setProvider] = useState<Provider>(
+    () => (localStorage.getItem('bedflow.llm') as Provider | null) ?? 'rules',
+  )
+  const [token, setToken] = useState(() => localStorage.getItem('bedflow.hf') ?? '')
+  const [settings, setSettings] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const go = useStore((s) => s.go)
   const selectBed = useStore((s) => s.selectBed)
@@ -46,16 +60,62 @@ export function ChatDock() {
     end.current?.scrollIntoView({ block: 'end' })
   }, [msgs, open])
 
-  const ask = (text: string) => {
+  const choose = (p: Provider) => {
+    setProvider(p)
+    localStorage.setItem('bedflow.llm', p)
+  }
+  const saveToken = (v: string) => {
+    setToken(v)
+    localStorage.setItem('bedflow.hf', v)
+  }
+
+  const ask = async (text: string) => {
     const sim = useStore.getState().sim
-    if (!text.trim() || !sim) return
-    const r = answer(sim, text)
+    if (!text.trim() || !sim || busy) return
+    setInput('')
+    const history = msgs.filter((m) => m.id > 0).slice(-6)
+    const base = msgs.length
+    const rules = answer(sim, text)
+    if (provider === 'rules') {
+      setMsgs((m) => [
+        ...m,
+        { id: base, from: 'user', text },
+        { id: base + 1, from: 'bot', text: rules.text, actions: rules.actions },
+      ])
+      return
+    }
     setMsgs((m) => [
       ...m,
-      { id: m.length, from: 'user', text },
-      { id: m.length + 1, from: 'bot', text: r.text, actions: r.actions },
+      { id: base, from: 'user', text },
+      { id: base + 1, from: 'bot', text: '…' },
     ])
-    setInput('')
+    setBusy('Thinking…')
+    const prompt: ChatMessage[] = [
+      { role: 'system', content: `${SYSTEM_PROMPT}\n\nLIVE SNAPSHOT:\n${buildContext(sim)}` },
+      ...history.map((m): ChatMessage => ({
+        role: m.from === 'user' ? 'user' : 'assistant',
+        content: m.text,
+      })),
+      { role: 'user', content: text },
+    ]
+    const set = (txt: string, actions?: AssistantAction[]) =>
+      setMsgs((m) => m.map((x) => (x.id === base + 1 ? { ...x, text: txt, actions } : x)))
+    try {
+      const out = await streamChat(provider, prompt, {
+        hfToken: token,
+        onToken: (tk) => set(tk),
+        onProgress: (tx, pct) =>
+          setBusy(`Loading Llama… ${Math.round(pct * 100)}% (${tx.slice(0, 60)})`),
+      })
+      set(out.trim() || rules.text, rules.actions)
+    } catch (e) {
+      set(
+        `${e instanceof Error ? e.message : 'The model failed.'}\n\nQuick answer instead: ${rules.text}`,
+        rules.actions,
+      )
+    } finally {
+      setBusy(null)
+    }
   }
   const run = (a: AssistantAction) => {
     if (a.route) go(a.route)
@@ -82,8 +142,31 @@ export function ChatDock() {
               </span>
               <div className="flex-1 leading-tight">
                 <p className="text-sm font-semibold">Assistant</p>
-                <p className="text-[11px] text-mute">Answers from live demo data</p>
+                <p className="flex items-center gap-1 text-[11px] text-mute">
+                  {provider === 'rules' ? (
+                    <>
+                      <Zap className="h-3 w-3" aria-hidden />
+                      Quick answers
+                    </>
+                  ) : (
+                    <>
+                      <Cpu className="h-3 w-3" aria-hidden />
+                      {provider === 'browser'
+                        ? 'Llama 3.2 1B (in browser)'
+                        : 'Llama 3.2 3B (Hugging Face)'}
+                    </>
+                  )}
+                </p>
               </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setSettings((v) => !v)}
+                aria-label="Assistant settings"
+                aria-expanded={settings}
+              >
+                <Settings2 className="h-4 w-4" />
+              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -93,6 +176,49 @@ export function ChatDock() {
                 <X className="h-4 w-4" />
               </Button>
             </header>
+            {settings && (
+              <div className="space-y-2 border-b bg-mute/[0.04] p-3 text-[12px]">
+                {(
+                  [
+                    ['rules', 'Quick answers', 'Instant keyword answers, works offline'],
+                    [
+                      'browser',
+                      'Llama in your browser',
+                      webGpuAvailable()
+                        ? `${BROWSER_MODEL}: free, private, ~0.7 GB one-time download`
+                        : 'Needs a WebGPU browser (recent Chrome or Edge)',
+                    ],
+                    ['hf', 'Llama via Hugging Face', `${HF_MODEL}: needs your own token`],
+                  ] as [Provider, string, string][]
+                ).map(([v, label, hint]) => (
+                  <label key={v} className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="radio"
+                      name="llm"
+                      checked={provider === v}
+                      onChange={() => choose(v)}
+                      disabled={v === 'browser' && !webGpuAvailable()}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium">{label}</span>
+                      <br />
+                      <span className="text-mute">{hint}</span>
+                    </span>
+                  </label>
+                ))}
+                {provider === 'hf' && (
+                  <input
+                    type="password"
+                    value={token}
+                    onChange={(e) => saveToken(e.target.value)}
+                    placeholder="hf_… (stored only in this browser)"
+                    aria-label="Hugging Face token"
+                    className="h-8 w-full rounded-lg border bg-card px-2 outline-none focus-visible:ring-2 focus-visible:ring-info"
+                  />
+                )}
+              </div>
+            )}
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
               {msgs.map((m) => (
                 <div
@@ -129,7 +255,7 @@ export function ChatDock() {
                   {SUGGESTIONS.map((s) => (
                     <button
                       key={s}
-                      onClick={() => ask(s)}
+                      onClick={() => void ask(s)}
                       className="rounded-full border px-2.5 py-1 text-[11px] text-mute transition-colors hover:bg-mute/10 hover:text-fg"
                     >
                       {s}
@@ -137,6 +263,7 @@ export function ChatDock() {
                   ))}
                 </div>
               )}
+              {busy && <p className="text-[11px] text-mute">{busy}</p>}
               <div ref={end} />
             </div>
             <form
@@ -149,11 +276,21 @@ export function ChatDock() {
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about beds, units, delays…"
+                placeholder={
+                  provider === 'rules'
+                    ? 'Ask about beds, units, delays…'
+                    : 'Ask me anything about the hospital…'
+                }
                 aria-label="Message"
                 className="h-9 flex-1 rounded-xl border bg-card px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-info"
               />
-              <Button type="submit" variant="primary" size="icon" aria-label="Send">
+              <Button
+                type="submit"
+                variant="primary"
+                size="icon"
+                aria-label="Send"
+                disabled={!!busy}
+              >
                 <Send className="h-4 w-4" />
               </Button>
             </form>

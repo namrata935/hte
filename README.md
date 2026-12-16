@@ -33,7 +33,7 @@ npm install && npm run dev      # open http://localhost:5173
 4. **Forecast & What-If**: 24 h discharges vs admissions and projected free beds; sliders for EVS staff, before-noon %, transport delay with live projected turnover, boarding and occupancy; rule-based recommendations.
 5. **EVS Queue**: tasks ranked by ED wait + unit demand + time dirty; assign, start, finish with live timers; crew panel, staffing stepper, auto-dispatch toggle.
 
-Also: a floating **assistant chatbot** (answers from live sim state: boarding, units, beds, bottlenecks, recommendations; rule-based, no API key), light/dark themes, Cmd+K palette (screens, units, beds, actions), `?` shortcuts overlay, 5-step first-load tour, wall-display mode (fullscreen, cycles Command → Pipeline → Analytics every 20 s), skeleton loaders, error boundary state, reduced-motion support, colour-blind-safe status (every state has an icon; delays get stripes + pulse).
+Also: a floating **assistant chatbot** with three modes: instant keyword answers (default, offline); **Llama 3.2 1B running in your browser** via WebLLM (WebGPU, ~0.7 GB one-time download, private, free); or **Llama 3.2 3B via the Hugging Face Inference API** with your own token (kept in localStorage). The LLM modes are grounded in a live snapshot of the simulation (`src/sim/context.ts`) so they can answer free-form questions about the current hospital state, light/dark themes, Cmd+K palette (screens, units, beds, actions), `?` shortcuts overlay, 5-step first-load tour, wall-display mode (fullscreen, cycles Command → Pipeline → Analytics every 20 s), skeleton loaders, error boundary state, reduced-motion support, colour-blind-safe status (every state has an icon; delays get stripes + pulse).
 
 ## Architecture
 
