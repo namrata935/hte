@@ -12,6 +12,7 @@ import { BedDrawer } from '@/components/BedDrawer'
 import { CommandPalette } from '@/components/CommandPalette'
 import { Shortcuts } from '@/components/Shortcuts'
 import { Tour } from '@/components/Tour'
+import { ChatDock } from '@/components/ChatDock'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { WallBar } from '@/components/WallBar'
 import { CommandCenter } from '@/pages/CommandCenter'
@@ -170,6 +171,7 @@ export function App() {
         <CommandPalette />
         <Shortcuts />
         {sim && !wall && <Tour />}
+        {sim && !wall && <ChatDock />}
         <Toaster
           position="top-center"
           offset={76}
