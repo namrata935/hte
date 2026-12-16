@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bot, KeyRound, Send, Sparkles, X } from 'lucide-react'
+import { Bot, Send, Sparkles, X } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
-import { savedToken, streamChat, type ChatMessage } from '@/lib/llm'
+import { loadedModel, streamChat, webGpuAvailable, type ChatMessage } from '@/lib/llm'
 import { Button } from '@/components/ui/primitives'
 
 interface Msg {
@@ -32,24 +32,23 @@ function Text({ text }: { text: string }) {
 export function ChatDock() {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
-  const [token, setToken] = useState(savedToken)
-  const [needToken, setNeedToken] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<string | null>(null)
+  const [model, setModel] = useState('')
   const [msgs, setMsgs] = useState<Msg[]>([
-    { id: 0, from: 'bot', text: 'Hi! Ask me anything. I also know the live hospital data.' },
+    {
+      id: 0,
+      from: 'bot',
+      text: 'Hi! Ask me anything. I also know the live hospital data. (The first answer downloads Llama once.)',
+    },
   ])
   const end = useRef<HTMLDivElement>(null)
   const go = useStore((s) => s.go)
   const selectBed = useStore((s) => s.selectBed)
+  const busy = status !== null
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
-  }, [msgs, open, needToken])
-
-  const saveToken = (v: string) => {
-    setToken(v)
-    localStorage.setItem('bedflow.hf', v.trim())
-  }
+  }, [msgs, open, status])
 
   const ask = async (text: string) => {
     const sim = useStore.getState().sim
@@ -58,27 +57,27 @@ export function ChatDock() {
     const history = msgs.filter((m) => m.id > 0).slice(-8)
     const base = msgs.length
     const rules = answer(sim, text)
-    const push = (bot: Msg['text'], actions?: AssistantAction[]) =>
+
+    if (!webGpuAvailable()) {
       setMsgs((m) => [
         ...m,
         { id: base, from: 'user', text },
-        { id: base + 1, from: 'bot', text: bot, actions },
+        {
+          id: base + 1,
+          from: 'bot',
+          text: `Llama needs WebGPU, which this browser doesn't have. Open the app in a recent Chrome or Edge.\n\nQuick answer instead: ${rules.text}`,
+          actions: rules.actions,
+        },
       ])
-
-    if (!token.trim()) {
-      setNeedToken(true)
-      push(
-        `I need a free Hugging Face token to answer that. Paste it below, once.\n\nMeanwhile: ${rules.text}`,
-        rules.actions,
-      )
       return
     }
+
     setMsgs((m) => [
       ...m,
       { id: base, from: 'user', text },
       { id: base + 1, from: 'bot', text: '…' },
     ])
-    setBusy(true)
+    setStatus('Starting Llama…')
     const prompt: ChatMessage[] = [
       { role: 'system', content: `${SYSTEM_PROMPT}\n\nLIVE SNAPSHOT:\n${buildContext(sim)}` },
       ...history.map((m): ChatMessage => ({
@@ -90,14 +89,23 @@ export function ChatDock() {
     const set = (txt: string, actions?: AssistantAction[]) =>
       setMsgs((m) => m.map((x) => (x.id === base + 1 ? { ...x, text: txt, actions } : x)))
     try {
-      const out = await streamChat(prompt, { token: token.trim(), onToken: (tk) => set(tk) })
+      const out = await streamChat(prompt, {
+        onToken: (tk) => {
+          setStatus('Thinking…')
+          set(tk)
+        },
+        onProgress: (tx, pct) =>
+          setStatus(
+            `${tx.slice(0, 70)} (${Math.round(pct * 100)}%). First time only, then cached.`,
+          ),
+      })
+      setModel(loadedModel())
       set(out.trim() || rules.text, rules.actions)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'The request failed.'
-      if (/401/.test(msg)) setNeedToken(true)
+      const msg = e instanceof Error ? e.message : 'The model failed to run.'
       set(`${msg}\n\nQuick answer instead: ${rules.text}`, rules.actions)
     } finally {
-      setBusy(false)
+      setStatus(null)
     }
   }
   const run = (a: AssistantAction) => {
@@ -125,17 +133,8 @@ export function ChatDock() {
               </span>
               <div className="flex-1 leading-tight">
                 <p className="text-sm font-semibold">Assistant</p>
-                <p className="text-[11px] text-mute">Powered by Hugging Face</p>
+                <p className="text-[11px] text-mute">{model || 'Llama'} · runs in your browser</p>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setNeedToken((v) => !v)}
-                aria-label="Hugging Face token"
-                aria-expanded={needToken}
-              >
-                <KeyRound className="h-4 w-4" />
-              </Button>
               <Button
                 variant="ghost"
                 size="icon"
@@ -145,22 +144,6 @@ export function ChatDock() {
                 <X className="h-4 w-4" />
               </Button>
             </header>
-            {needToken && (
-              <div className="space-y-2 border-b bg-mute/[0.04] p-3 text-[12px]">
-                <p className="text-mute">
-                  Free token from huggingface.co/settings/tokens (enable "Make calls to Inference
-                  Providers"). Saved only in this browser.
-                </p>
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => saveToken(e.target.value)}
-                  placeholder="hf_…"
-                  aria-label="Hugging Face token"
-                  className="h-8 w-full rounded-lg border bg-card px-2 outline-none focus-visible:ring-2 focus-visible:ring-info"
-                />
-              </div>
-            )}
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
               {msgs.map((m) => (
                 <div
@@ -205,6 +188,7 @@ export function ChatDock() {
                   ))}
                 </div>
               )}
+              {status && <p className="text-[11px] text-mute">{status}</p>}
               <div ref={end} />
             </div>
             <form

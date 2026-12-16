@@ -1,59 +1,70 @@
+import type { MLCEngine } from '@mlc-ai/web-llm'
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
 }
 
-/** Served by https://router.huggingface.co (Hugging Face Inference Providers). */
-export const HF_MODEL = 'meta-llama/Llama-3.1-8B-Instruct'
+/** Llama runs fully in the browser via WebLLM + WebGPU: no server, no account, no API key. */
+export const MODELS = [
+  { id: 'Llama-3.2-3B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 3B', size: '~2 GB' },
+  { id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC', label: 'Llama 3.2 1B', size: '~0.7 GB' },
+] as const
 
-/** Token from a local `.env` (VITE_HF_TOKEN) or one the user pasted into the chat settings. */
-export function savedToken(): string {
-  const env = (import.meta.env.VITE_HF_TOKEN as string | undefined) ?? ''
-  return env || localStorage.getItem('bedflow.hf') || ''
+export const webGpuAvailable = (): boolean => typeof navigator !== 'undefined' && 'gpu' in navigator
+
+let engine: MLCEngine | null = null
+let loading: Promise<MLCEngine> | null = null
+let loadedLabel = ''
+
+export const loadedModel = (): string => loadedLabel
+
+/** Download (first time only, then cached by the browser) and start Llama. Falls back to the smaller model. */
+export function loadModel(onProgress: (text: string, pct: number) => void): Promise<MLCEngine> {
+  if (engine) return Promise.resolve(engine)
+  if (loading) return loading
+  loading = import('@mlc-ai/web-llm')
+    .then(async (m) => {
+      let lastError: unknown
+      for (const model of MODELS) {
+        try {
+          const e = await m.CreateMLCEngine(model.id, {
+            initProgressCallback: (r) => onProgress(`${model.label}: ${r.text}`, r.progress),
+          })
+          loadedLabel = model.label
+          return e
+        } catch (err) {
+          lastError = err
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error('Could not load Llama')
+    })
+    .then((e) => {
+      engine = e
+      return e
+    })
+    .finally(() => {
+      loading = null
+    })
+  return loading
 }
 
-/** Stream a reply from Hugging Face; calls onToken with the accumulated text. */
+/** Stream a reply; calls onToken with the accumulated text. */
 export async function streamChat(
   messages: ChatMessage[],
-  opts: { token: string; onToken: (text: string) => void; signal?: AbortSignal },
+  opts: { onToken: (text: string) => void; onProgress: (text: string, pct: number) => void },
 ): Promise<string> {
-  const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: HF_MODEL,
-      messages,
-      stream: true,
-      temperature: 0.6,
-      max_tokens: 700,
-    }),
-    signal: opts.signal,
+  const e = await loadModel(opts.onProgress)
+  const stream = await e.chat.completions.create({
+    messages,
+    stream: true,
+    temperature: 0.6,
+    max_tokens: 500,
   })
-  if (!res.ok || !res.body)
-    throw new Error(
-      `Hugging Face returned ${res.status}${res.status === 401 ? ' (check your token)' : ''}`,
-    )
-  const reader = res.body.getReader()
-  const dec = new TextDecoder()
-  let buf = ''
   let acc = ''
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buf += dec.decode(value, { stream: true })
-    const lines = buf.split('\n')
-    buf = lines.pop() ?? ''
-    for (const line of lines) {
-      const t = line.trim()
-      if (!t.startsWith('data:') || t.includes('[DONE]')) continue
-      try {
-        const j = JSON.parse(t.slice(5)) as { choices?: { delta?: { content?: string } }[] }
-        acc += j.choices?.[0]?.delta?.content ?? ''
-        opts.onToken(acc)
-      } catch {
-        /* partial JSON line */
-      }
-    }
+  for await (const chunk of stream) {
+    acc += chunk.choices[0]?.delta?.content ?? ''
+    opts.onToken(acc)
   }
   return acc
 }
