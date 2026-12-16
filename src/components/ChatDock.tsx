@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { Bot, Send, Sparkles, X } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
-import { loadedModel, streamChat, webGpuAvailable, type ChatMessage } from '@/lib/llm'
+import { gpuProblem, loadedModel, streamChat, type ChatMessage } from '@/lib/llm'
 import { Button } from '@/components/ui/primitives'
 
 interface Msg {
@@ -58,14 +58,15 @@ export function ChatDock() {
     const base = msgs.length
     const rules = answer(sim, text)
 
-    if (!webGpuAvailable()) {
+    const problem = await gpuProblem()
+    if (problem) {
       setMsgs((m) => [
         ...m,
         { id: base, from: 'user', text },
         {
           id: base + 1,
           from: 'bot',
-          text: `Llama needs WebGPU, which this browser doesn't have. Open the app in a recent Chrome or Edge.\n\nQuick answer instead: ${rules.text}`,
+          text: `${problem}\n\nQuick answer instead: ${rules.text}`,
           actions: rules.actions,
         },
       ])

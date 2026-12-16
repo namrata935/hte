@@ -13,6 +13,32 @@ export const MODELS = [
 
 export const webGpuAvailable = (): boolean => typeof navigator !== 'undefined' && 'gpu' in navigator
 
+/** Llama's compiled WebGPU kernels need 10 storage buffers per shader stage. */
+const NEEDED_STORAGE_BUFFERS = 10
+
+/** Returns a human-readable problem with this browser/GPU, or null if Llama should be able to run. */
+export async function gpuProblem(): Promise<string | null> {
+  if (!webGpuAvailable()) return 'This browser has no WebGPU. Open the app in Google Chrome.'
+  try {
+    const nav = navigator as Navigator & {
+      gpu: {
+        requestAdapter: () => Promise<{
+          limits: { maxStorageBuffersPerShaderStage: number }
+        } | null>
+      }
+    }
+    const adapter = await nav.gpu.requestAdapter()
+    if (!adapter)
+      return 'No usable GPU was found for WebGPU. Try Google Chrome with hardware acceleration on.'
+    const have = adapter.limits.maxStorageBuffersPerShaderStage
+    if (have < NEEDED_STORAGE_BUFFERS)
+      return `This browser's WebGPU allows ${have} storage buffers per shader but Llama needs ${NEEDED_STORAGE_BUFFERS}. Open the app in Google Chrome (not Safari or Firefox) and update it.`
+  } catch {
+    /* let the real load report any error */
+  }
+  return null
+}
+
 let engine: MLCEngine | null = null
 let loading: Promise<MLCEngine> | null = null
 let loadedLabel = ''
