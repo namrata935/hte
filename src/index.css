@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: 216 33% 97%;
+  --card: 0 0% 100%;
+  --fg: 222 47% 11%;
+  --mute: 215 16% 47%;
+  --line: #e6eaf0;
+  --glass: rgba(255, 255, 255, 0.72);
+  --glow: transparent;
+  --grid: #eef1f6;
+  color-scheme: light;
+}
+.dark {
+  --bg: 220 52% 8%;
+  --card: 222 46% 12%;
+  --fg: 210 40% 96%;
+  --mute: 215 20% 66%;
+  --line: rgba(255, 255, 255, 0.06);
+  --glass: rgba(11, 18, 32, 0.72);
+  --glow: rgba(255, 255, 255, 0.045);
+  --grid: rgba(255, 255, 255, 0.05);
+  color-scheme: dark;
+}
+
+* {
+  border-color: var(--line);
+}
+html {
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+html.wall {
+  font-size: 20px;
+}
+body {
+  @apply bg-bg text-fg;
+  font-feature-settings: 'cv11', 'ss01';
+  overflow-x: hidden;
+}
+.num {
+  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.label {
+  @apply text-[11px] font-medium uppercase tracking-wider text-mute;
+}
+
+.surface {
+  @apply rounded-2xl border bg-card shadow-card;
+  border-color: var(--line);
+}
+.dark .surface {
+  box-shadow:
+    inset 0 1px 0 var(--glow),
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 8px 24px -8px rgba(0, 0, 0, 0.45);
+}
+.lift {
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.lift:hover {
+  transform: translateY(-2px);
+  @apply shadow-lift;
+}
+.glass {
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+.brand-grad {
+  background-image: linear-gradient(135deg, #14b8a6, #3b82f6);
+}
+.brand-text {
+  background-image: linear-gradient(135deg, #14b8a6, #3b82f6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+/* bed tiles */
+.tile {
+  transition:
+    background-color 0.24s ease,
+    border-color 0.24s ease,
+    color 0.24s ease,
+    transform 0.15s ease;
+}
+.tile:hover {
+  transform: translateY(-2px) scale(1.04);
+  z-index: 5;
+}
+.tile-warn {
+  --ring-c: rgba(245, 158, 11, 0.55);
+  animation: ring 1.8s ease-out infinite;
+}
+.tile-crit {
+  --ring-c: rgba(239, 68, 68, 0.6);
+  animation: ring 1.2s ease-out infinite;
+}
+.stripes {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    rgba(255, 255, 255, 0) 4px 8px
+  );
+}
+.stripes-delay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(0, 0, 0, 0.1) 0 2px,
+    transparent 2px 6px
+  );
+}
+.dark .stripes-delay::after {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0 2px,
+    transparent 2px 6px
+  );
+}
+
+.live-dot {
+  position: relative;
+}
+.live-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.35;
+  animation: ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes ping {
+  75%,
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  @apply rounded-xl;
+  background: hsl(var(--mute) / 0.12);
+}
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, hsl(var(--fg) / 0.06), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+.recharts-tooltip-wrapper {
+  outline: none;
+}
+.recharts-text {
+  font-family: 'Inter Variable', sans-serif;
+}
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: hsl(var(--mute) / 0.25);
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+@media print {
+  aside,
+  header,
+  nav,
+  [data-no-print],
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body {
+    background: white;
+  }
+}
+
+.animate-pulse-soft {
+  animation: pulse-soft 2.4s ease-in-out infinite;
+}
+@keyframes pulse-soft {
+  50% {
+    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.12);
+  }
+}
+
+/* wall display: scale everything up for distance viewing */
+html.wall #root {
+  zoom: 1.3;
+}
+@media (min-width: 2200px) {
+  html.wall #root {
+    zoom: 1.7;
+  }
+}
