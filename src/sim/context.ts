@@ -13,9 +13,10 @@ import {
 import type { SimState } from './types'
 
 export const SYSTEM_PROMPT =
-  'You are the BedFlow assistant for a hospital bed-management team. All data is synthetic demo data. ' +
-  'Answer using ONLY the live snapshot provided; if the snapshot does not contain the answer, say so briefly. ' +
-  'Be concise (under 120 words), plain-spoken and specific with numbers. Never give medical advice.'
+  'You are a friendly, knowledgeable AI assistant built into BedFlow, a hospital bed-management demo. ' +
+  'You can talk about anything the user asks: general knowledge, writing, coding, math, advice, small talk. ' +
+  'You also have a live snapshot of the (synthetic) hospital below. Use it whenever the question is about the hospital, ' +
+  'quoting its numbers, and ignore it otherwise. Keep answers clear and reasonably concise.'
 
 /** Compact plain-text snapshot of the live simulation, used to ground LLM answers. */
 export function buildContext(s: SimState): string {

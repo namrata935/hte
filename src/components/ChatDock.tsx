@@ -5,7 +5,8 @@ import { useStore } from '@/store/useStore'
 import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
 import {
   BROWSER_MODEL,
-  HF_MODEL,
+  DEFAULT_HF_MODEL,
+  HF_MODELS,
   streamChat,
   webGpuAvailable,
   type ChatMessage,
@@ -43,11 +44,14 @@ export function ChatDock() {
     {
       id: 0,
       from: 'bot',
-      text: "Hi, I'm the BedFlow assistant. I answer from the live simulation. What would you like to know?",
+      text: "Hi, I'm the BedFlow assistant. Ask me anything. I know the live hospital data too. (Add a free Hugging Face token in settings to turn on the AI.)",
     },
   ])
   const [provider, setProvider] = useState<Provider>(
-    () => (localStorage.getItem('bedflow.llm') as Provider | null) ?? 'rules',
+    () => (localStorage.getItem('bedflow.llm') as Provider | null) ?? 'hf',
+  )
+  const [model, setModel] = useState(
+    () => localStorage.getItem('bedflow.hfmodel') ?? DEFAULT_HF_MODEL,
   )
   const [token, setToken] = useState(() => localStorage.getItem('bedflow.hf') ?? '')
   const [settings, setSettings] = useState(false)
@@ -76,6 +80,20 @@ export function ChatDock() {
     const history = msgs.filter((m) => m.id > 0).slice(-6)
     const base = msgs.length
     const rules = answer(sim, text)
+    if (provider === 'hf' && !token) {
+      setSettings(true)
+      setMsgs((m) => [
+        ...m,
+        { id: base, from: 'user', text },
+        {
+          id: base + 1,
+          from: 'bot',
+          text: `To answer anything, I need a free Hugging Face token (huggingface.co/settings/tokens, enable "Make calls to Inference Providers"). Paste it in settings above.\n\nQuick answer meanwhile: ${rules.text}`,
+          actions: rules.actions,
+        },
+      ])
+      return
+    }
     if (provider === 'rules') {
       setMsgs((m) => [
         ...m,
@@ -103,9 +121,10 @@ export function ChatDock() {
     try {
       const out = await streamChat(provider, prompt, {
         hfToken: token,
+        hfModel: model,
         onToken: (tk) => set(tk),
         onProgress: (tx, pct) =>
-          setBusy(`Loading Llama… ${Math.round(pct * 100)}% (${tx.slice(0, 60)})`),
+          setBusy(`Loading model… ${Math.round(pct * 100)}% (${tx.slice(0, 60)})`),
       })
       set(out.trim() || rules.text, rules.actions)
     } catch (e) {
@@ -153,7 +172,7 @@ export function ChatDock() {
                       <Cpu className="h-3 w-3" aria-hidden />
                       {provider === 'browser'
                         ? 'Llama 3.2 1B (in browser)'
-                        : 'Llama 3.2 3B (Hugging Face)'}
+                        : `Hugging Face · ${model.split('/')[1]}`}
                     </>
                   )}
                 </p>
@@ -180,7 +199,7 @@ export function ChatDock() {
               <div className="space-y-2 border-b bg-mute/[0.04] p-3 text-[12px]">
                 {(
                   [
-                    ['rules', 'Quick answers', 'Instant keyword answers, works offline'],
+                    ['rules', 'Quick answers', 'Hospital questions only, instant, offline'],
                     [
                       'browser',
                       'Llama in your browser',
@@ -188,7 +207,7 @@ export function ChatDock() {
                         ? `${BROWSER_MODEL}: free, private, ~0.7 GB one-time download`
                         : 'Needs a WebGPU browser (recent Chrome or Edge)',
                     ],
-                    ['hf', 'Llama via Hugging Face', `${HF_MODEL}: needs your own token`],
+                    ['hf', 'Hugging Face AI (ask anything)', 'Best answers. Needs a free token'],
                   ] as [Provider, string, string][]
                 ).map(([v, label, hint]) => (
                   <label key={v} className="flex cursor-pointer items-start gap-2">
@@ -207,6 +226,23 @@ export function ChatDock() {
                     </span>
                   </label>
                 ))}
+                {provider === 'hf' && (
+                  <select
+                    value={model}
+                    onChange={(e) => {
+                      setModel(e.target.value)
+                      localStorage.setItem('bedflow.hfmodel', e.target.value)
+                    }}
+                    aria-label="Hugging Face model"
+                    className="h-8 w-full rounded-lg border bg-card px-2"
+                  >
+                    {HF_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {provider === 'hf' && (
                   <input
                     type="password"

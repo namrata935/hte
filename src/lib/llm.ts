@@ -7,7 +7,14 @@ export interface ChatMessage {
 }
 
 export const BROWSER_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC'
-export const HF_MODEL = 'meta-llama/Llama-3.2-3B-Instruct'
+/** Models verified as served by https://router.huggingface.co/v1/models. */
+export const HF_MODELS = [
+  { id: 'meta-llama/Llama-3.1-8B-Instruct', label: 'Llama 3.1 8B (fast, default)' },
+  { id: 'meta-llama/Llama-3.3-70B-Instruct', label: 'Llama 3.3 70B (smartest)' },
+  { id: 'google/gemma-3-12b-it', label: 'Gemma 3 12B' },
+  { id: 'openai/gpt-oss-20b', label: 'gpt-oss 20B' },
+] as const
+export const DEFAULT_HF_MODEL: string = HF_MODELS[0].id
 
 export const webGpuAvailable = (): boolean => typeof navigator !== 'undefined' && 'gpu' in navigator
 
@@ -42,6 +49,7 @@ export async function streamChat(
   messages: ChatMessage[],
   opts: {
     hfToken?: string
+    hfModel?: string
     onToken: (text: string) => void
     onProgress: (text: string, pct: number) => void
     signal?: AbortSignal
@@ -53,8 +61,8 @@ export async function streamChat(
     const stream = await e.chat.completions.create({
       messages,
       stream: true,
-      temperature: 0.3,
-      max_tokens: 320,
+      temperature: 0.6,
+      max_tokens: 700,
     })
     for await (const chunk of stream) {
       acc += chunk.choices[0]?.delta?.content ?? ''
@@ -67,11 +75,11 @@ export async function streamChat(
     method: 'POST',
     headers: { Authorization: `Bearer ${opts.hfToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: HF_MODEL,
+      model: opts.hfModel ?? DEFAULT_HF_MODEL,
       messages,
       stream: true,
-      temperature: 0.3,
-      max_tokens: 320,
+      temperature: 0.6,
+      max_tokens: 700,
     }),
     signal: opts.signal,
   })
