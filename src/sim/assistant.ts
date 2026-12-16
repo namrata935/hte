@@ -166,12 +166,21 @@ export function answer(s: SimState, question: string): AssistantReply {
         : 'No clean beds are ready right now.',
     }
   }
-  if (has(q, 'help', 'what can you', 'hello', 'hi')) {
+  // small talk, so it always replies
+  const words = q.split(/[^a-z']+/)
+  if (
+    words.some((w) => ['hi', 'hello', 'hey', 'yo', 'sup'].includes(w)) ||
+    has(q, 'good morning', 'good evening')
+  )
     return {
-      text: 'I can answer from the live simulation: boarding, turnover, occupancy, dirty beds, bottlenecks, any unit ("how is cardiology?"), any bed ("MS-A-05"), and recommendations.',
+      text: 'Hi! I can tell you how the hospital is doing right now. Try "what needs attention?", "how is ED boarding?" or "how is cardiology?".',
     }
-  }
+  if (has(q, 'help', 'what can you', 'what can i ask', 'how do you work'))
+    return {
+      text: 'I answer from the live simulation: boarding, turnover, occupancy, dirty beds, bottlenecks, any unit ("how is cardiology?"), any bed ("MS-A-05"), and recommendations.',
+      actions: [{ label: 'Open Command Center', route: 'command' }],
+    }
   return {
-    text: 'I didn\'t catch that. Try asking about boarding, turnover, a unit, a bed like "ICU-03", dirty beds, bottlenecks or recommendations.',
+    text: `I only answer hospital questions, and I couldn't match "${question.slice(0, 60)}". Try: "what needs attention?", "how is ED boarding?", "which units have dirty beds?", "top bottleneck?", or a bed like "ICU-03".`,
   }
 }

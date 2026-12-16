@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bot, Send, Sparkles, X } from 'lucide-react'
 import { useStore } from '@/store/useStore'
-import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
-import { gpuProblem, loadedModel, streamChat, type ChatMessage } from '@/lib/llm'
+import { SUGGESTIONS, answer, type AssistantAction } from '@/sim'
 import { Button } from '@/components/ui/primitives'
 
 interface Msg {
@@ -32,82 +31,31 @@ function Text({ text }: { text: string }) {
 export function ChatDock() {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
-  const [status, setStatus] = useState<string | null>(null)
-  const [model, setModel] = useState('')
   const [msgs, setMsgs] = useState<Msg[]>([
     {
       id: 0,
       from: 'bot',
-      text: 'Hi! Ask me anything. I also know the live hospital data. (The first answer downloads Llama once.)',
+      text: "Hi, I'm the BedFlow assistant. I answer from the live simulation. What would you like to know?",
     },
   ])
   const end = useRef<HTMLDivElement>(null)
   const go = useStore((s) => s.go)
   const selectBed = useStore((s) => s.selectBed)
-  const busy = status !== null
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
-  }, [msgs, open, status])
+  }, [msgs, open])
 
-  const ask = async (text: string) => {
+  const ask = (text: string) => {
     const sim = useStore.getState().sim
-    if (!text.trim() || !sim || busy) return
-    setInput('')
-    const history = msgs.filter((m) => m.id > 0).slice(-8)
-    const base = msgs.length
-    const rules = answer(sim, text)
-
-    const problem = await gpuProblem()
-    if (problem) {
-      setMsgs((m) => [
-        ...m,
-        { id: base, from: 'user', text },
-        {
-          id: base + 1,
-          from: 'bot',
-          text: `${problem}\n\nQuick answer instead: ${rules.text}`,
-          actions: rules.actions,
-        },
-      ])
-      return
-    }
-
+    if (!text.trim() || !sim) return
+    const r = answer(sim, text)
     setMsgs((m) => [
       ...m,
-      { id: base, from: 'user', text },
-      { id: base + 1, from: 'bot', text: '…' },
+      { id: m.length, from: 'user', text },
+      { id: m.length + 1, from: 'bot', text: r.text, actions: r.actions },
     ])
-    setStatus('Starting Llama…')
-    const prompt: ChatMessage[] = [
-      { role: 'system', content: `${SYSTEM_PROMPT}\n\nLIVE SNAPSHOT:\n${buildContext(sim)}` },
-      ...history.map((m): ChatMessage => ({
-        role: m.from === 'user' ? 'user' : 'assistant',
-        content: m.text,
-      })),
-      { role: 'user', content: text },
-    ]
-    const set = (txt: string, actions?: AssistantAction[]) =>
-      setMsgs((m) => m.map((x) => (x.id === base + 1 ? { ...x, text: txt, actions } : x)))
-    try {
-      const out = await streamChat(prompt, {
-        onToken: (tk) => {
-          setStatus('Thinking…')
-          set(tk)
-        },
-        onProgress: (tx, pct) =>
-          setStatus(
-            `${tx.slice(0, 70)} (${Math.round(pct * 100)}%). First time only, then cached.`,
-          ),
-      })
-      setModel(loadedModel())
-      set(out.trim() || rules.text, rules.actions)
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'The model failed to run.'
-      set(`${msg}\n\nQuick answer instead: ${rules.text}`, rules.actions)
-    } finally {
-      setStatus(null)
-    }
+    setInput('')
   }
   const run = (a: AssistantAction) => {
     if (a.route) go(a.route)
@@ -134,7 +82,7 @@ export function ChatDock() {
               </span>
               <div className="flex-1 leading-tight">
                 <p className="text-sm font-semibold">Assistant</p>
-                <p className="text-[11px] text-mute">{model || 'Llama'} · runs in your browser</p>
+                <p className="text-[11px] text-mute">Answers from live demo data</p>
               </div>
               <Button
                 variant="ghost"
@@ -181,7 +129,7 @@ export function ChatDock() {
                   {SUGGESTIONS.map((s) => (
                     <button
                       key={s}
-                      onClick={() => void ask(s)}
+                      onClick={() => ask(s)}
                       className="rounded-full border px-2.5 py-1 text-[11px] text-mute transition-colors hover:bg-mute/10 hover:text-fg"
                     >
                       {s}
@@ -189,24 +137,23 @@ export function ChatDock() {
                   ))}
                 </div>
               )}
-              {status && <p className="text-[11px] text-mute">{status}</p>}
               <div ref={end} />
             </div>
             <form
               className="flex gap-2 border-t p-3"
               onSubmit={(e) => {
                 e.preventDefault()
-                void ask(input)
+                ask(input)
               }}
             >
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask me anything…"
+                placeholder="Ask about beds, units, delays…"
                 aria-label="Message"
                 className="h-9 flex-1 rounded-xl border bg-card px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-info"
               />
-              <Button type="submit" variant="primary" size="icon" aria-label="Send" disabled={busy}>
+              <Button type="submit" variant="primary" size="icon" aria-label="Send">
                 <Send className="h-4 w-4" />
               </Button>
             </form>

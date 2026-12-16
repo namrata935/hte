@@ -23,6 +23,13 @@ describe('assistant', () => {
   })
   it('summarises a unit and falls back gracefully', () => {
     expect(answer(s, 'how is cardiology?').text).toMatch(/Cardiology/)
-    expect(answer(s, 'asdfgh').text).toMatch(/Try asking/)
+    expect(answer(s, 'asdfgh').text).toMatch(/hospital questions/)
+  })
+})
+
+describe('assistant scope', () => {
+  it('greets, and declines non-hospital questions politely', () => {
+    expect(answer(s, 'hello').text).toMatch(/Hi!/)
+    expect(answer(s, 'who is the president of mars').text).toMatch(/only answer hospital questions/)
   })
 })
