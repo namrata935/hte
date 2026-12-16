@@ -1,81 +1,27 @@
-import type { MLCEngine } from '@mlc-ai/web-llm'
-
-export type Provider = 'rules' | 'browser' | 'hf'
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
   content: string
 }
 
-export const BROWSER_MODEL = 'Llama-3.2-1B-Instruct-q4f16_1-MLC'
-/** Models verified as served by https://router.huggingface.co/v1/models. */
-export const HF_MODELS = [
-  { id: 'meta-llama/Llama-3.1-8B-Instruct', label: 'Llama 3.1 8B (fast, default)' },
-  { id: 'meta-llama/Llama-3.3-70B-Instruct', label: 'Llama 3.3 70B (smartest)' },
-  { id: 'google/gemma-3-12b-it', label: 'Gemma 3 12B' },
-  { id: 'openai/gpt-oss-20b', label: 'gpt-oss 20B' },
-] as const
-export const DEFAULT_HF_MODEL: string = HF_MODELS[0].id
+/** Served by https://router.huggingface.co (Hugging Face Inference Providers). */
+export const HF_MODEL = 'meta-llama/Llama-3.1-8B-Instruct'
 
-export const webGpuAvailable = (): boolean => typeof navigator !== 'undefined' && 'gpu' in navigator
-
-let engine: MLCEngine | null = null
-let loading: Promise<MLCEngine> | null = null
-
-/** Download and initialise Llama in the browser (WebGPU). Cached after the first call. */
-export function loadBrowserModel(
-  onProgress: (text: string, pct: number) => void,
-): Promise<MLCEngine> {
-  if (engine) return Promise.resolve(engine)
-  if (loading) return loading
-  loading = import('@mlc-ai/web-llm')
-    .then((m) =>
-      m.CreateMLCEngine(BROWSER_MODEL, {
-        initProgressCallback: (r) => onProgress(r.text, r.progress),
-      }),
-    )
-    .then((e) => {
-      engine = e
-      return e
-    })
-    .finally(() => {
-      loading = null
-    })
-  return loading
+/** Token from a local `.env` (VITE_HF_TOKEN) or one the user pasted into the chat settings. */
+export function savedToken(): string {
+  const env = (import.meta.env.VITE_HF_TOKEN as string | undefined) ?? ''
+  return env || localStorage.getItem('bedflow.hf') || ''
 }
 
-/** Stream a reply; calls onToken with the accumulated text. */
+/** Stream a reply from Hugging Face; calls onToken with the accumulated text. */
 export async function streamChat(
-  provider: Exclude<Provider, 'rules'>,
   messages: ChatMessage[],
-  opts: {
-    hfToken?: string
-    hfModel?: string
-    onToken: (text: string) => void
-    onProgress: (text: string, pct: number) => void
-    signal?: AbortSignal
-  },
+  opts: { token: string; onToken: (text: string) => void; signal?: AbortSignal },
 ): Promise<string> {
-  let acc = ''
-  if (provider === 'browser') {
-    const e = await loadBrowserModel(opts.onProgress)
-    const stream = await e.chat.completions.create({
-      messages,
-      stream: true,
-      temperature: 0.6,
-      max_tokens: 700,
-    })
-    for await (const chunk of stream) {
-      acc += chunk.choices[0]?.delta?.content ?? ''
-      opts.onToken(acc)
-    }
-    return acc
-  }
-  if (!opts.hfToken) throw new Error('Add your Hugging Face token in settings first.')
   const res = await fetch('https://router.huggingface.co/v1/chat/completions', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${opts.hfToken}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${opts.token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: opts.hfModel ?? DEFAULT_HF_MODEL,
+      model: HF_MODEL,
       messages,
       stream: true,
       temperature: 0.6,
@@ -90,6 +36,7 @@ export async function streamChat(
   const reader = res.body.getReader()
   const dec = new TextDecoder()
   let buf = ''
+  let acc = ''
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break

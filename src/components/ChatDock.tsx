@@ -1,17 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Bot, Cpu, Send, Settings2, Sparkles, X, Zap } from 'lucide-react'
+import { Bot, KeyRound, Send, Sparkles, X } from 'lucide-react'
 import { useStore } from '@/store/useStore'
 import { SUGGESTIONS, SYSTEM_PROMPT, answer, buildContext, type AssistantAction } from '@/sim'
-import {
-  BROWSER_MODEL,
-  DEFAULT_HF_MODEL,
-  HF_MODELS,
-  streamChat,
-  webGpuAvailable,
-  type ChatMessage,
-  type Provider,
-} from '@/lib/llm'
+import { savedToken, streamChat, type ChatMessage } from '@/lib/llm'
 import { Button } from '@/components/ui/primitives'
 
 interface Msg {
@@ -40,66 +32,45 @@ function Text({ text }: { text: string }) {
 export function ChatDock() {
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState('')
+  const [token, setToken] = useState(savedToken)
+  const [needToken, setNeedToken] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [msgs, setMsgs] = useState<Msg[]>([
-    {
-      id: 0,
-      from: 'bot',
-      text: "Hi, I'm the BedFlow assistant. Ask me anything. I know the live hospital data too. (Add a free Hugging Face token in settings to turn on the AI.)",
-    },
+    { id: 0, from: 'bot', text: 'Hi! Ask me anything. I also know the live hospital data.' },
   ])
-  const [provider, setProvider] = useState<Provider>(
-    () => (localStorage.getItem('bedflow.llm') as Provider | null) ?? 'hf',
-  )
-  const [model, setModel] = useState(
-    () => localStorage.getItem('bedflow.hfmodel') ?? DEFAULT_HF_MODEL,
-  )
-  const [token, setToken] = useState(() => localStorage.getItem('bedflow.hf') ?? '')
-  const [settings, setSettings] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const go = useStore((s) => s.go)
   const selectBed = useStore((s) => s.selectBed)
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
-  }, [msgs, open])
+  }, [msgs, open, needToken])
 
-  const choose = (p: Provider) => {
-    setProvider(p)
-    localStorage.setItem('bedflow.llm', p)
-  }
   const saveToken = (v: string) => {
     setToken(v)
-    localStorage.setItem('bedflow.hf', v)
+    localStorage.setItem('bedflow.hf', v.trim())
   }
 
   const ask = async (text: string) => {
     const sim = useStore.getState().sim
     if (!text.trim() || !sim || busy) return
     setInput('')
-    const history = msgs.filter((m) => m.id > 0).slice(-6)
+    const history = msgs.filter((m) => m.id > 0).slice(-8)
     const base = msgs.length
     const rules = answer(sim, text)
-    if (provider === 'hf' && !token) {
-      setSettings(true)
+    const push = (bot: Msg['text'], actions?: AssistantAction[]) =>
       setMsgs((m) => [
         ...m,
         { id: base, from: 'user', text },
-        {
-          id: base + 1,
-          from: 'bot',
-          text: `To answer anything, I need a free Hugging Face token (huggingface.co/settings/tokens, enable "Make calls to Inference Providers"). Paste it in settings above.\n\nQuick answer meanwhile: ${rules.text}`,
-          actions: rules.actions,
-        },
+        { id: base + 1, from: 'bot', text: bot, actions },
       ])
-      return
-    }
-    if (provider === 'rules') {
-      setMsgs((m) => [
-        ...m,
-        { id: base, from: 'user', text },
-        { id: base + 1, from: 'bot', text: rules.text, actions: rules.actions },
-      ])
+
+    if (!token.trim()) {
+      setNeedToken(true)
+      push(
+        `I need a free Hugging Face token to answer that. Paste it below, once.\n\nMeanwhile: ${rules.text}`,
+        rules.actions,
+      )
       return
     }
     setMsgs((m) => [
@@ -107,7 +78,7 @@ export function ChatDock() {
       { id: base, from: 'user', text },
       { id: base + 1, from: 'bot', text: '…' },
     ])
-    setBusy('Thinking…')
+    setBusy(true)
     const prompt: ChatMessage[] = [
       { role: 'system', content: `${SYSTEM_PROMPT}\n\nLIVE SNAPSHOT:\n${buildContext(sim)}` },
       ...history.map((m): ChatMessage => ({
@@ -119,21 +90,14 @@ export function ChatDock() {
     const set = (txt: string, actions?: AssistantAction[]) =>
       setMsgs((m) => m.map((x) => (x.id === base + 1 ? { ...x, text: txt, actions } : x)))
     try {
-      const out = await streamChat(provider, prompt, {
-        hfToken: token,
-        hfModel: model,
-        onToken: (tk) => set(tk),
-        onProgress: (tx, pct) =>
-          setBusy(`Loading model… ${Math.round(pct * 100)}% (${tx.slice(0, 60)})`),
-      })
+      const out = await streamChat(prompt, { token: token.trim(), onToken: (tk) => set(tk) })
       set(out.trim() || rules.text, rules.actions)
     } catch (e) {
-      set(
-        `${e instanceof Error ? e.message : 'The model failed.'}\n\nQuick answer instead: ${rules.text}`,
-        rules.actions,
-      )
+      const msg = e instanceof Error ? e.message : 'The request failed.'
+      if (/401/.test(msg)) setNeedToken(true)
+      set(`${msg}\n\nQuick answer instead: ${rules.text}`, rules.actions)
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
   const run = (a: AssistantAction) => {
@@ -161,30 +125,16 @@ export function ChatDock() {
               </span>
               <div className="flex-1 leading-tight">
                 <p className="text-sm font-semibold">Assistant</p>
-                <p className="flex items-center gap-1 text-[11px] text-mute">
-                  {provider === 'rules' ? (
-                    <>
-                      <Zap className="h-3 w-3" aria-hidden />
-                      Quick answers
-                    </>
-                  ) : (
-                    <>
-                      <Cpu className="h-3 w-3" aria-hidden />
-                      {provider === 'browser'
-                        ? 'Llama 3.2 1B (in browser)'
-                        : `Hugging Face · ${model.split('/')[1]}`}
-                    </>
-                  )}
-                </p>
+                <p className="text-[11px] text-mute">Powered by Hugging Face</p>
               </div>
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => setSettings((v) => !v)}
-                aria-label="Assistant settings"
-                aria-expanded={settings}
+                onClick={() => setNeedToken((v) => !v)}
+                aria-label="Hugging Face token"
+                aria-expanded={needToken}
               >
-                <Settings2 className="h-4 w-4" />
+                <KeyRound className="h-4 w-4" />
               </Button>
               <Button
                 variant="ghost"
@@ -195,64 +145,20 @@ export function ChatDock() {
                 <X className="h-4 w-4" />
               </Button>
             </header>
-            {settings && (
+            {needToken && (
               <div className="space-y-2 border-b bg-mute/[0.04] p-3 text-[12px]">
-                {(
-                  [
-                    ['rules', 'Quick answers', 'Hospital questions only, instant, offline'],
-                    [
-                      'browser',
-                      'Llama in your browser',
-                      webGpuAvailable()
-                        ? `${BROWSER_MODEL}: free, private, ~0.7 GB one-time download`
-                        : 'Needs a WebGPU browser (recent Chrome or Edge)',
-                    ],
-                    ['hf', 'Hugging Face AI (ask anything)', 'Best answers. Needs a free token'],
-                  ] as [Provider, string, string][]
-                ).map(([v, label, hint]) => (
-                  <label key={v} className="flex cursor-pointer items-start gap-2">
-                    <input
-                      type="radio"
-                      name="llm"
-                      checked={provider === v}
-                      onChange={() => choose(v)}
-                      disabled={v === 'browser' && !webGpuAvailable()}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      <span className="font-medium">{label}</span>
-                      <br />
-                      <span className="text-mute">{hint}</span>
-                    </span>
-                  </label>
-                ))}
-                {provider === 'hf' && (
-                  <select
-                    value={model}
-                    onChange={(e) => {
-                      setModel(e.target.value)
-                      localStorage.setItem('bedflow.hfmodel', e.target.value)
-                    }}
-                    aria-label="Hugging Face model"
-                    className="h-8 w-full rounded-lg border bg-card px-2"
-                  >
-                    {HF_MODELS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {provider === 'hf' && (
-                  <input
-                    type="password"
-                    value={token}
-                    onChange={(e) => saveToken(e.target.value)}
-                    placeholder="hf_… (stored only in this browser)"
-                    aria-label="Hugging Face token"
-                    className="h-8 w-full rounded-lg border bg-card px-2 outline-none focus-visible:ring-2 focus-visible:ring-info"
-                  />
-                )}
+                <p className="text-mute">
+                  Free token from huggingface.co/settings/tokens (enable "Make calls to Inference
+                  Providers"). Saved only in this browser.
+                </p>
+                <input
+                  type="password"
+                  value={token}
+                  onChange={(e) => saveToken(e.target.value)}
+                  placeholder="hf_…"
+                  aria-label="Hugging Face token"
+                  className="h-8 w-full rounded-lg border bg-card px-2 outline-none focus-visible:ring-2 focus-visible:ring-info"
+                />
               </div>
             )}
             <div className="scroll-thin flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite">
@@ -299,34 +205,23 @@ export function ChatDock() {
                   ))}
                 </div>
               )}
-              {busy && <p className="text-[11px] text-mute">{busy}</p>}
               <div ref={end} />
             </div>
             <form
               className="flex gap-2 border-t p-3"
               onSubmit={(e) => {
                 e.preventDefault()
-                ask(input)
+                void ask(input)
               }}
             >
               <input
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder={
-                  provider === 'rules'
-                    ? 'Ask about beds, units, delays…'
-                    : 'Ask me anything about the hospital…'
-                }
+                placeholder="Ask me anything…"
                 aria-label="Message"
                 className="h-9 flex-1 rounded-xl border bg-card px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-info"
               />
-              <Button
-                type="submit"
-                variant="primary"
-                size="icon"
-                aria-label="Send"
-                disabled={!!busy}
-              >
+              <Button type="submit" variant="primary" size="icon" aria-label="Send" disabled={busy}>
                 <Send className="h-4 w-4" />
               </Button>
             </form>
@@ -337,7 +232,7 @@ export function ChatDock() {
         onClick={() => setOpen((o) => !o)}
         aria-label={open ? 'Close assistant' : 'Open assistant'}
         aria-expanded={open}
-        className="brand-grad grid h-13 w-13 place-items-center rounded-full text-white shadow-[0_10px_28px_-6px_rgba(20,184,166,0.7)] transition-transform hover:scale-105 active:scale-95"
+        className="brand-grad grid place-items-center rounded-full text-white shadow-[0_10px_28px_-6px_rgba(20,184,166,0.7)] transition-transform hover:scale-105 active:scale-95"
         style={{ height: 52, width: 52 }}
       >
         {open ? <X className="h-5 w-5" /> : <Bot className="h-6 w-6" />}
