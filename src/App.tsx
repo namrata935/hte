@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { Toaster } from 'sonner'
 import { TriangleAlert } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
@@ -149,21 +149,20 @@ export function App() {
             ) : !sim ? (
               <PageSkeleton />
             ) : (
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.div
-                  key={route}
-                  initial={reduce ? false : { opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={reduce ? undefined : { opacity: 0, y: -4 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <ErrorBoundary>
-                    <Suspense fallback={<PageSkeleton />}>
-                      <Page />
-                    </Suspense>
-                  </ErrorBoundary>
-                </motion.div>
-              </AnimatePresence>
+              // Fade-in only: an exit animation (AnimatePresence mode="wait") can get stuck at
+              // opacity 0 when pages are switched quickly while a lazy page is still loading.
+              <motion.div
+                key={route}
+                initial={reduce ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2 }}
+              >
+                <ErrorBoundary>
+                  <Suspense fallback={<PageSkeleton />}>
+                    <Page />
+                  </Suspense>
+                </ErrorBoundary>
+              </motion.div>
             )}
           </main>
         </div>
